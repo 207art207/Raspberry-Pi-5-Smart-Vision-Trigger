@@ -1,0 +1,24 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+tab_width = 8
+
+[*.{c,h,sh,dts,dtsi,dtso,mk}]
+indent_style = tab
+indent_size = 8
+
+[{Makefile,Makefile.*,GNUmakefile,Kbuild,Kconfig,Config.in,Config.in.*,genimage.cfg}]
+indent_style = tab
+indent_size = 8
+
+[{.clang-format,*.yaml,*.yml}]
+indent_size = 2
+
+[*.{md,patch,diff}]
+trim_trailing_whitespace = false

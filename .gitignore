@@ -1,0 +1,54 @@
+# Secrets & local Wi-Fi/SSH
+wpa_supplicant*.conf
+ssh*.conf
+authorized_keys
+*.key
+*.pub
+
+# Buildroot outputs & local caches
+buildroot*/
+out*/
+output*/
+dl/
+local.mk
+*.log
+/build/
+/.ccache/
+/.config
+
+# Large images & raw test captures
+*.img
+*.img.xz
+*.vfat
+*.ext4
+*.raw
+*.ppm
+*.jpg
+*.avi
+*.tar.gz
+
+# Intermediate C-files and Kbuild
+*.o
+*.a
+*.d
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+.tmp_versions/
+Module.symvers
+modules.order
+
+# Local image copies and test records
+/sdcard.img
+/boot.vfat
+/rootfs.ext4
+/captures-local/
+/local/
+
+# IDE files and clangd
+compile_commands.json
+/.cache/clangd/
+*.swp
+*~
+.DS_Store
