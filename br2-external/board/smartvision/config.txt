@@ -1,0 +1,8 @@
+[all]
+kernel=Image
+camera_auto_detect=0
+dtparam=i2c_arm=on
+dtparam=spi=on
+# Default connector for the imx219 overlay on Pi 5 is CAM/DISP1.
+dtoverlay=imx219
+dtoverlay=smartvision-vl53l0x

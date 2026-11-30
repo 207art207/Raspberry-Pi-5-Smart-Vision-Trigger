@@ -1,0 +1,1 @@
+# Base image uses packages from Buildroot. Add the daemon's Config.in here
