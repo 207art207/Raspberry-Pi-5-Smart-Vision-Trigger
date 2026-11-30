@@ -1,0 +1,12 @@
+ctrl_interface=/run/wpa_supplicant
+
+# Set your country, example UA
+country=UA
+
+network={
+    # Set your ssid of WIFI network, example WIFI_NAME
+    ssid="WIFI_NAME"
+    # Set your WIFI password, example WIFI_PASSWORD
+    psk="WIFI_PASSWORD"
+    key_mgmt=WPA-PSK
+}

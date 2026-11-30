@@ -1,0 +1,3 @@
+# Path to your SSH public key for root@smartvision
+SMARTVISION_SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"
+# Example id_ed25519.pub
