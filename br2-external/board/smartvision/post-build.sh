@@ -22,6 +22,7 @@ wifi_conf="$target/etc/wpa_supplicant/wpa_supplicant-wlan0.conf"
 wifi_network="$target/etc/systemd/network/25-wlan0.network"
 wifi_service="$wants/wpa_supplicant@wlan0.service"
 wifi_unit=/usr/lib/systemd/system/wpa_supplicant@.service
+wifi_preset="$target/etc/systemd/system-preset/49-smartvision-wifi.preset"
 
 if [ -n "${SMARTVISION_SSH_PUBKEY:-}" ]; then
 	test -f "$SMARTVISION_SSH_PUBKEY" && test -s "$SMARTVISION_SSH_PUBKEY" || {
@@ -52,7 +53,12 @@ DHCP=yes
 EOF
 	chmod 0644 "$wifi_network"
 
-	ln -snf "$wifi_unit" "$wifi_service"
+	install -d -m 0755 "$target/etc/systemd/system-preset"
+	cat > "$wifi_preset" <<'EOF'
+enable wpa_supplicant@.service wlan0
+disable wpa_supplicant.service
+EOF
+	chmod 0644 "$wifi_preset"
 else
-	rm -f "$wifi_conf" "$wifi_network" "$wifi_service"
+	rm -f "$wifi_conf" "$wifi_network" "$wifi_service" "$wifi_preset"
 fi
