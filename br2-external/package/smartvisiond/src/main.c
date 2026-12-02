@@ -8,6 +8,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "camera_v4l2.h"
 #include "hw_gpio.h"
 #include "oled_sh1106.h"
 #include "tof_vl53l0x.h"
@@ -161,17 +162,42 @@ static int selftest(struct hw_gpio *hw, struct oled *oled, const struct tof_sens
 	return 0;
 }
 
+static int capture_test(const char *dir, bool rotate)
+{
+	struct capture_result r;
+	double seconds;
+
+	if (camera_record_event(dir, "test", rotate, &stopping, &r) < 0) {
+		if (errno == ECANCELED && stopping) {
+			fputs("Capture stopped before the first frame.\n", stderr);
+			return EXIT_SUCCESS;
+		}
+		perror("capture test");
+		return EXIT_FAILURE;
+	}
+	seconds = (double)r.elapsed_ns / 1e9;
+	printf("%s%" PRIu32 " frames, %.3f s, %.2f FPS\n", r.interrupted ? "Stopped: " : "",
+	       r.frames, seconds, r.frames / seconds);
+	printf("%s/test.jpg: %" PRIu64 " bytes\n%s/test.avi: %" PRIu64 " bytes\n", dir, r.jpg_bytes,
+	       dir, r.avi_bytes);
+	return EXIT_SUCCESS;
+}
+
 int main(int argc, char **argv)
 {
 	struct hw_gpio hw = { 0 };
 	struct oled oled = { .fd = -1 };
 	struct tof_sensor tof = { .dir_fd = -1 };
+	bool capture = argc >= 3 && strcmp(argv[1], "--capture-test") == 0 &&
+		       (argc == 3 || (argc == 4 && strcmp(argv[3], "--no-rotate") == 0));
 	int ret;
 
-	if (argc != 2 || strcmp(argv[1], "--selftest") != 0) {
+	if (!capture && (argc != 2 || strcmp(argv[1], "--selftest") != 0)) {
 		bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
 
-		fprintf(help ? stdout : stderr, "Usage: %s --selftest\n", argv[0]);
+		fprintf(help ? stdout : stderr,
+			"Usage: %s --selftest\n       %s --capture-test DIR [--no-rotate]\n",
+			argv[0], argv[0]);
 		return help ? EXIT_SUCCESS : 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -179,6 +205,8 @@ int main(int argc, char **argv)
 		perror("sigaction");
 		return EXIT_FAILURE;
 	}
+	if (capture)
+		return capture_test(argv[2], argc == 3);
 	if (hw_gpio_open(&hw) < 0) {
 		ret = report_error("pinctrl-rp1 GPIO setup");
 		goto out;

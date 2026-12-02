@@ -3,31 +3,32 @@ CC := $(CROSS_COMPILE)gcc
 endif
 PKG_CONFIG ?= pkg-config
 BUILD_DIR ?= build
-SOURCES := main.c hw_gpio.c oled_sh1106.c tof_vl53l0x.c
+SOURCES := main.c hw_gpio.c oled_sh1106.c tof_vl53l0x.c camera_v4l2.c mjpeg_avi.c
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
 DEPS := $(OBJECTS:.o=.d)
 PROGRAM := $(BUILD_DIR)/smartvisiond
 
-# Keep the toolchain flags supplied on the Buildroot make command line
-cflags := $(CFLAGS) -std=c11 -Wall -Wextra -Wpedantic -MMD -MP
+# Keep target flags supplied by Buildroot or the SDK
+cflags := $(CFLAGS) -std=c11 -Wall -Wextra -Wpedantic -Werror -MMD -MP
 cppflags := $(CPPFLAGS) -D_POSIX_C_SOURCE=200809L
-gpiod_cflags := $(shell $(PKG_CONFIG) --cflags libgpiod)
-gpiod_libs := $(shell $(PKG_CONFIG) --libs libgpiod)
+packages := libgpiod libjpeg
+pkg_cflags := $(shell $(PKG_CONFIG) --cflags $(packages))
+pkg_libs := $(shell $(PKG_CONFIG) --libs $(packages))
 
-.PHONY: all check-gpiod clean
+.PHONY: all check-deps clean
 all: $(PROGRAM)
 
-check-gpiod:
-	@$(PKG_CONFIG) --print-errors --exists 'libgpiod >= 2.0' 'libgpiod < 3'
+check-deps:
+	@$(PKG_CONFIG) --print-errors --exists 'libgpiod >= 2.0' 'libgpiod < 3' libjpeg
 
 $(BUILD_DIR):
 	mkdir -p "$@"
 
-$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR) check-gpiod
-	$(CC) $(cppflags) $(gpiod_cflags) $(cflags) -c "$<" -o "$@"
+$(BUILD_DIR)/%.o: %.c | $(BUILD_DIR) check-deps
+	$(CC) $(cppflags) $(pkg_cflags) $(cflags) -c "$<" -o "$@"
 
-$(PROGRAM): $(OBJECTS) | check-gpiod
-	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJECTS) $(gpiod_libs) $(LDLIBS) -o "$@"
+$(PROGRAM): $(OBJECTS) | check-deps
+	$(CC) $(CFLAGS) $(LDFLAGS) $(OBJECTS) $(pkg_libs) $(LDLIBS) -o "$@"
 
 clean:
 	$(RM) $(OBJECTS) $(DEPS) "$(PROGRAM)"
