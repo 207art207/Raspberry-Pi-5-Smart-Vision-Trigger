@@ -4,7 +4,7 @@ set -eu
 target=${1:?Buildroot must pass the target root filesystem}
 for binary in usr/bin/gpiodetect usr/bin/gpioinfo usr/bin/gpiomon \
 		usr/bin/v4l2-ctl usr/bin/media-ctl usr/bin/ssh-keygen \
-		usr/sbin/sshd usr/libexec/sftp-server; do
+		usr/bin/smartvisiond usr/sbin/sshd usr/libexec/sftp-server; do
 	if [ ! -x "$target/$binary" ]; then
 		echo "Missing from the target root filesystem: /$binary" >&2
 		exit 1
