@@ -49,10 +49,10 @@ SMARTVISION_SSH_PUBKEY="$HOME/.ssh/id_ed25519.pub"
 If you need a new key pair and the filename is available, generate it on the host:
 
 ```bash
-ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519_rpi"
+ssh-keygen -t ed25519 -f "$HOME/.ssh/id_ed25519"
 ```
 
-The build script reads the public key path from `ssh.conf` and installs the public key as `/root/.ssh/authorized_keys` in the image. Keep the matching private key, `id_ed25519_rpi`, in `~/.ssh/` on the host.
+The build script reads the public key path from `ssh.conf` and installs the public key as `/root/.ssh/authorized_keys` in the image. Keep the matching private key, `id_ed25519`, in `~/.ssh/` on the host.
 
 ### Wi-Fi network
 
@@ -67,6 +67,19 @@ Edit `configs/wifi/wpa_supplicant-wlan0.conf`. Set `country` to your two-letter 
 ```
 
 The script checks both input files, clones Buildroot on the first run, verifies the `2026.08.2` tag and applies `smartvision_rpi5_defconfig`. It checks the generated `.config` for the required toolchain, GPIO and Wi-Fi options before starting the build.
+
+The build script checks that `BR2_PACKAGE_SMARTVISIOND=y` is present in the
+generated `.config`. Before packaging the root filesystem, the post-build
+hook checks that `/usr/bin/smartvisiond` is executable.
+
+If your existing Buildroot output directory contains an earlier build of
+`smartvisiond`, clear the package's cached build directory before rebuilding
+the image. Run these commands from the repository root on the host.
+
+```bash
+OUT="$HOME/.local/state/smartvision-rpi5/buildroot-smartvision-rpi5"
+make -C "$OUT" smartvisiond-dirclean && ./buildroot_wifi_ssh_start.sh
+```
 
 To use a Wi-Fi configuration stored elsewhere, pass its path for this build:
 
@@ -114,7 +127,7 @@ Find `smartvision` in the router’s DHCP client list. On the **host**, replace 
 
 ```bash
 PI_IP=192.0.2.10  # Replace with the Pi's address.
-ssh -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519_rpi" "root@$PI_IP"
+ssh -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519" "root@$PI_IP"
 ```
 
 After logging in, run the following commands **on the Pi**:
@@ -158,3 +171,58 @@ journalctl -b -u wpa_supplicant@wlan0.service -u systemd-networkd.service
 ```
 
 The `wpa_supplicant` entries show whether `wlan0` associated with the access point. The `systemd-networkd` entries show whether the interface obtained a DHCP lease.
+
+## 7. Test the peripherals and camera
+
+Run both tests on the Raspberry Pi. The commands below use the binary installed
+in the image. If you copied development build to `/tmp/smartvisiond`, use
+that path for both commands.
+
+### Sensors, buttons, LEDs and OLED
+
+```sh
+/usr/bin/smartvisiond --selftest
+```
+
+The test runs for 15 seconds. The blue (`DISARMED`), green (`ARMED`) and red
+(`RECORDING`) LEDs light up in sequence for five seconds each. The OLED shows
+the corresponding state.
+
+Move an object toward and away from the VL53L0X, press each button and move
+in front of the PIR sensor. Check that all four sides of the OLED border are
+visible and that the displayed distance and input states respond. At the end
+the terminal reports valid and out-of-range distance readings, read errors
+and GPIO activations.
+
+### IMX219 still image and video
+
+Connect the IMX219 to CAM/DISP1. Run the following command and move object
+across the camera's field of view during capture.
+
+```sh
+/usr/bin/smartvisiond --capture-test /tmp
+```
+
+A completed run saves the first recorded frame as `/tmp/test.jpg` and an
+approximately three-second Motion JPEG clip as `/tmp/test.avi`, both at
+640×480. The terminal reports the frame count, elapsed time, measured frame
+rate and file sizes. Each successful run replaces the previous test files.
+
+Both outputs use a 180-degree rotation by default. To check the sensor's
+original orientation, run `/usr/bin/smartvisiond --capture-test /tmp --no-rotate`.
+
+```bash
+mkdir -p captures-local
+scp -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519" \
+    "root@${PI_IP}:/tmp/test.jpg" "root@${PI_IP}:/tmp/test.avi" captures-local/
+```
+
+Open the JPEG to check orientation and colour. Play the AVI to verify that
+it shows the movement. If `ffprobe` is available on the host, you can also
+inspect the codec, dimensions, duration and frame count.
+
+```bash
+ffprobe -v error -select_streams v:0 \
+    -show_entries stream=codec_name,width,height,duration,nb_frames \
+    -of default=noprint_wrappers=1 captures-local/test.avi
+```
