@@ -1,0 +1,18 @@
+# smartvisiond
+
+SMARTVISIOND_VERSION = 1.0
+SMARTVISIOND_SITE = $(BR2_EXTERNAL_SMARTVISION_PATH)/package/smartvisiond/src
+SMARTVISIOND_SITE_METHOD = local
+SMARTVISIOND_LICENSE = MIT
+SMARTVISIOND_LICENSE_FILES = LICENSE
+SMARTVISIOND_DEPENDENCIES = host-pkgconf libgpiod2 jpeg-turbo
+
+define SMARTVISIOND_BUILD_CMDS
+	$(TARGET_MAKE_ENV) $(MAKE) $(TARGET_CONFIGURE_OPTS) -C $(@D)
+endef
+
+define SMARTVISIOND_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(@D)/build/smartvisiond $(TARGET_DIR)/usr/bin/smartvisiond
+endef
+
+$(eval $(generic-package))

@@ -1,1 +1,1 @@
-# Base image uses Buildroot's in-tree packages
+include $(sort $(wildcard $(BR2_EXTERNAL_SMARTVISION_PATH)/package/*/*.mk))

@@ -1,0 +1,8 @@
+config BR2_PACKAGE_SMARTVISIOND
+	bool "smartvisiond"
+	depends on BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_10 # libgpiod2
+	depends on !BR2_PACKAGE_LIBGPIOD # conflicts with libgpiod2
+	select BR2_PACKAGE_LIBGPIOD2
+	select BR2_PACKAGE_JPEG
+	help
+	  Smart Vision Trigger self-test for Raspberry Pi 5

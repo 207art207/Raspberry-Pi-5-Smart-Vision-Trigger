@@ -1,1 +1,1 @@
-# Base image uses packages from Buildroot. Add the daemon's Config.in here
+source "$BR2_EXTERNAL_SMARTVISION_PATH/package/Config.in"

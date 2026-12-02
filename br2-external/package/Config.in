@@ -1,0 +1,1 @@
+source "$BR2_EXTERNAL_SMARTVISION_PATH/package/smartvisiond/Config.in"
