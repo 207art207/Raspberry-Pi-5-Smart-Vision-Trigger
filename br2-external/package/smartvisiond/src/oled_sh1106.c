@@ -248,17 +248,21 @@ int oled_show_status(struct oled *oled, const struct oled_status *s)
 		oled->ram[p][0] = 0xff;
 		oled->ram[p][OLED_WIDTH - 1] = 0xff;
 	}
-	text_line(oled, 1, "SMARTVISION SELFTEST");
+	text_line(oled, 1, s->mode == OLED_DAEMON ? "SMART VISION" : "SMARTVISION SELFTEST");
 	snprintf(line, sizeof(line), "FSM: %s", vision_state_name(s->state));
 	text_line(oled, 2, line);
 	if (s->tof_result > 0)
 		snprintf(line, sizeof(line), "ToF: %u mm", (unsigned int)(s->distance_mm + 0.5));
 	else
-		snprintf(line, sizeof(line), "ToF: %s", s->tof_result < 0 ? "I/O ERR" : "---");
+		snprintf(line, sizeof(line), "ToF: %s",
+			 s->mode == OLED_SELFTEST && s->tof_result < 0 ? "I/O ERR" : "---");
 	text_line(oled, 3, line);
 	text_line(oled, 4, s->active[INPUT_PIR] ? "PIR: HIGH" : "PIR: LOW");
-	snprintf(line, sizeof(line), "ARM:%s MAN:%s", s->active[INPUT_ARM] ? "DOWN" : "UP",
-		 s->active[INPUT_MANUAL] ? "DOWN" : "UP");
+	if (s->mode == OLED_DAEMON)
+		snprintf(line, sizeof(line), "Last: %s", s->reason);
+	else
+		snprintf(line, sizeof(line), "ARM:%s MAN:%s", s->active[INPUT_ARM] ? "DOWN" : "UP",
+			 s->active[INPUT_MANUAL] ? "DOWN" : "UP");
 	text_line(oled, 5, line);
 	snprintf(line, sizeof(line), "Events: %u", s->event_count);
 	text_line(oled, 6, line);

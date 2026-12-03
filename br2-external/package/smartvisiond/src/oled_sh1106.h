@@ -14,6 +14,8 @@ struct oled {
 };
 
 struct oled_status {
+	enum { OLED_SELFTEST, OLED_DAEMON } mode;
+	const char *reason;
 	enum vision_state state;
 	bool active[INPUT_COUNT];
 	unsigned int event_count;
