@@ -1,6 +1,6 @@
 # Building the Smart Vision Trigger image with Buildroot
 
-This guide builds a bootable microSD image for the Raspberry Pi 5 (1 GB, BCM2712 + RP1) on an EndeavourOS x86_64 host. On first boot, the Pi connects to the configured Wi-Fi network, obtains an IPv4 address through DHCP and accepts SSH connections as `root` using your key.
+This guide builds microSD or USB boot image for the Raspberry Pi 5 (1 GB, BCM2712 + RP1) on an EndeavourOS x86_64 host. The image includes the project's Wi-Fi configuration, OpenSSH and `/usr/bin/smartvisiond`. After boot, connect over SSH to test the peripherals and camera, then run the daemon to record JPEG images and Motion JPEG clips from manual or motion-triggered events.
 
 | Component | Configuration |
 |---|---|
@@ -62,75 +62,88 @@ Edit `configs/wifi/wpa_supplicant-wlan0.conf`. Set `country` to your two-letter 
 
 ## 3. Build the image
 
+Run the build commands on the host from the repository root. Choose the subsection for your boot device. Both builds use the SSH and Wi-Fi configuration from section 2 and share the same Buildroot output directory.
+
+```bash
+OUT="$HOME/.local/state/smartvision-rpi5/buildroot-smartvision-rpi5"
+```
+
+### microSD card
+
+For the first build, run:
+
 ```bash
 ./buildroot_wifi_ssh_start.sh
 ```
 
-The script checks both input files, clones Buildroot on the first run, verifies the `2026.08.2` tag and applies `smartvision_rpi5_defconfig`. It checks the generated `.config` for the required toolchain, GPIO and Wi-Fi options before starting the build.
-
-The build script checks that `BR2_PACKAGE_SMARTVISIOND=y` is present in the
-generated `.config`. Before packaging the root filesystem, the post-build
-hook checks that `/usr/bin/smartvisiond` is executable.
-
-If your existing Buildroot output directory contains an earlier build of
-`smartvisiond`, clear the package's cached build directory before rebuilding
-the image. Run these commands from the repository root on the host.
+If you have changed the `smartvisiond` sources since the previous build, use the following command instead. `smartvisiond-dirclean` removes the cached build directory for this package so Buildroot copies and compiles the current sources.
 
 ```bash
-OUT="$HOME/.local/state/smartvision-rpi5/buildroot-smartvision-rpi5"
 make -C "$OUT" smartvisiond-dirclean && ./buildroot_wifi_ssh_start.sh
 ```
 
-To use a Wi-Fi configuration stored elsewhere, pass its path for this build:
+The resulting image is `$OUT/images/sdcard.img`.
+
+### USB flash drive
+
+For both the first build and subsequent builds, run:
 
 ```bash
-SMARTVISION_WPA_CONF="$HOME/.config/smartvision/wlan0.conf" \
-    ./buildroot_wifi_ssh_start.sh
+./buildroot_usb.sh
 ```
 
-After changing the public key or Wi-Fi settings, rerun `./buildroot_wifi_ssh_start.sh`. The script passes both paths to `post-build.sh`. Running `make` directly without those variables causes the hook to remove the corresponding configuration from the target filesystem.
+The USB script runs `smartvisiond-dirclean` automatically when it finds an existing configured output directory. It then runs the standard build, copies `sdcard.img` and updates the copy for USB boot. It assigns new disk ID and sets `root=PARTUUID=…-02` in the boot partition's `cmdline.txt` so the kernel can find the ext4 root partition.
+
+After verifying the disk ID and reading back `cmdline.txt`, the script prints `USB image ready` and the path to `$OUT/images/smartvision-usb.img`. Use this script each time you want fresh USB image.
+
+### Build configuration
+
+The standard build checks the local SSH and Wi-Fi inputs, verifies the Buildroot `2026.08.2` tag and applies `smartvision_rpi5_defconfig`. It checks that `BR2_PACKAGE_SMARTVISIOND=y` is enabled. The post-build hook checks that `/usr/bin/smartvisiond` is executable before packaging the root filesystem.
+
+Both scripts accept `SMARTVISION_WPA_CONF`. For example, to build USB image with a different Wi-Fi configuration:
+
+```bash
+SMARTVISION_WPA_CONF="$HOME/.config/smartvision/wlan0.conf" ./buildroot_usb.sh
+```
+
+After changing the Wi-Fi configuration or SSH public key, rerun the script for your boot device. It passes the provisioning inputs to the post-build hook. Full `make -C "$OUT"` without those inputs causes the hook to remove the corresponding configuration from the target filesystem.
 
 ## 4. Locate and verify the image
 
-```bash
-OUT="$HOME/.local/state/smartvision-rpi5/buildroot-smartvision-rpi5"
-
-ls -lh "$OUT/images/"{Image,boot.vfat,rootfs.ext4,sdcard.img}
-sfdisk -l "$OUT/images/sdcard.img"
-```
-
 | Output | Contents |
 |---|---|
-| `$OUT/images/sdcard.img` | Complete 641 MiB disk image to write to the microSD card |
-| `$OUT/images/boot.vfat` | 128 MiB FAT32 boot partition, starting at sector 2048 |
+| `$OUT/images/sdcard.img` | Complete 641 MiB microSD image |
+| `$OUT/images/smartvision-usb.img` | Complete 641 MiB USB image produced by `buildroot_usb.sh` |
+| `$OUT/images/boot.vfat` | 128 MiB FAT32 boot partition used to assemble the microSD image |
 | `$OUT/images/rootfs.ext4` | 512 MiB ext4 root filesystem |
 | `$OUT/images/Image` | AArch64 Linux kernel |
-| `$OUT/build.log` | Output from the main `make` invocation |
+| `$OUT/build.log` | Output from the main Buildroot `make` invocation |
 
-During packaging, `post-image.sh` compiles the VL53L0X Device Tree overlay and checks that it applies to all three Raspberry Pi 5 base device trees included in the image. It then reads `config.txt`, `cmdline.txt`, `imx219.dtbo` and `smartvision-vl53l0x.dtbo` back from the boot partition inside `sdcard.img` and compares them with the input files.
+During packaging, `post-image.sh` checks that the VL53L0X overlay applies to all three Pi 5 base device trees. It reads the firmware configuration and both camera and sensor overlays back from `sdcard.img`. Successful check prints `Verified firmware configuration and both overlays in sdcard.img`.
 
-A successful check prints:
+## 5. Write the image and connect over SSH
 
-```text
-Verified firmware configuration and both overlays in sdcard.img
-```
+1. Open Raspberry Pi Imager, select **Raspberry Pi 5** and choose **Use custom**.
+2. For a microSD card, open `sdcard.img`. For a USB flash drive, open `smartvision-usb.img`.
+3. Select the destination device. **Writing the image erases that device.** Check its model and capacity before continuing.
+4. Skip OS customisation if prompted. The image already contains the Wi-Fi configuration and SSH public key. Wait for Imager to finish writing and verifying.
+5. With the Pi powered off, connect the IMX219 to **CAM/DISP1** and connect the peripherals as shown in the [wiring guide](wiring.md).
+6. Insert the microSD card or plug the flash drive into a USB-A port, then power on the Pi. For the USB boot test, leave the microSD slot empty. The Pi's bootloader must include USB mass storage (`4`) in its `BOOT_ORDER`.
 
-## 5. Write the microSD card and connect over SSH
-
-1. Open Raspberry Pi Imager and select **Raspberry Pi 5**.
-2. Select **Use custom** and open `sdcard.img` from the build output directory.
-3. Select the microSD card. **Writing the image erases the selected device.** Check its model and capacity before continuing.
-4. Skip OS customisation if prompted. The image already contains the Wi-Fi configuration and SSH public key.
-5. Wait for writing and verification to finish. Insert the card into the powered-off Pi, then power it on.
-
-Find `smartvision` in the router’s DHCP client list. On the **host**, replace the example IP address with the address assigned to the Pi. Pass the matching **private** key to `ssh -i`.
+Find `smartvision` in the router's DHCP client list. On the **host**, run the following commands from the repository root. If your private key has different path from the public key with `.pub` removed, set `PI_KEY` to that private key explicitly.
 
 ```bash
-PI_IP=192.0.2.10  # Replace with the Pi's address.
-ssh -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519" "root@$PI_IP"
+source ./configs/ssh/ssh.conf
+PI_KEY="${SMARTVISION_SSH_PUBKEY%.pub}"
+printf 'Raspberry Pi IPv4 address: '
+IFS= read -r PI_IP
+PI="root@$PI_IP"
+ssh_opts=(-o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i "$PI_KEY")
+
+ssh -t "${ssh_opts[@]}" "$PI"
 ```
 
-After logging in, run the following commands **on the Pi**:
+Run the following checks **on the Pi**:
 
 ```sh
 hostname
@@ -138,9 +151,22 @@ cat /proc/1/comm
 uname -r
 ip -4 addr show dev wlan0
 systemctl is-active wpa_supplicant@wlan0.service systemd-networkd.service sshd.service
+command -v smartvisiond
+smartvisiond --help
 ```
 
-Expect hostname `smartvision`, `systemd` as PID 1, kernel release `6.12.61` with its build suffix and an IPv4 address on `wlan0`. The final command should print `active` three times.
+Expect hostname `smartvision`, `systemd` as PID 1, a `6.12.61` kernel, an IPv4 address on `wlan0` and three `active` services. The daemon should resolve to `/usr/bin/smartvisiond`. Its help output lists `--output-dir`, `--selftest` and `--capture-test`.
+
+For USB build, also verify which device actually supplies the mounted root filesystem:
+
+```sh
+cat /proc/cmdline
+root_device=$(awk '$5 == "/" {print $3; exit}' /proc/self/mountinfo)
+readlink -f "/sys/dev/block/$root_device"
+df -h /var/lib /tmp
+```
+
+The command line should contain the USB image's `root=PARTUUID=…-02`. The sysfs path should pass through USB controller and end in the drive's second partition, for example `block/sda/sda2`. `/var/lib` uses the persistent root filesystem. `/tmp` uses RAM and loses its contents on reboot.
 
 ## 6. Check peripheral detection
 
@@ -174,55 +200,81 @@ The `wpa_supplicant` entries show whether `wlan0` associated with the access poi
 
 ## 7. Test the peripherals and camera
 
-Run both tests on the Raspberry Pi. The commands below use the binary installed
-in the image. If you copied development build to `/tmp/smartvisiond`, use
-that path for both commands.
+Run these tests on the Pi using the `smartvisiond` binary installed in the image.
 
 ### Sensors, buttons, LEDs and OLED
 
 ```sh
-/usr/bin/smartvisiond --selftest
+smartvisiond --selftest
 ```
 
-The test runs for 15 seconds. The blue (`DISARMED`), green (`ARMED`) and red
-(`RECORDING`) LEDs light up in sequence for five seconds each. The OLED shows
-the corresponding state.
+The self-test runs for 15 seconds. The blue (`DISARMED`), green (`ARMED`) and red (`RECORDING`) LEDs light up in sequence for five seconds each. These transitions are timed by the self-test.
 
-Move an object toward and away from the VL53L0X, press each button and move
-in front of the PIR sensor. Check that all four sides of the OLED border are
-visible and that the displayed distance and input states respond. At the end
-the terminal reports valid and out-of-range distance readings, read errors
-and GPIO activations.
+Check that all four sides of the OLED border are visible. Move an object toward and away from the VL53L0X, press each button and move in front of the PIR sensor. The displayed distance and input states should respond. At the end, the terminal reports valid and out-of-range distance readings, read errors and GPIO activations.
 
 ### IMX219 still image and video
 
-Connect the IMX219 to CAM/DISP1. Run the following command and move object
-across the camera's field of view during capture.
-
 ```sh
-/usr/bin/smartvisiond --capture-test /tmp
+smartvisiond --capture-test /tmp
+ls -lh /tmp/test.jpg /tmp/test.avi
 ```
 
-A completed run saves the first recorded frame as `/tmp/test.jpg` and an
-approximately three-second Motion JPEG clip as `/tmp/test.avi`, both at
-640×480. The terminal reports the frame count, elapsed time, measured frame
-rate and file sizes. Each successful run replaces the previous test files.
+Move an object across the camera's field of view during capture. A successful run saves the first recorded frame as `/tmp/test.jpg` and an approximately three-second Motion JPEG clip as `/tmp/test.avi`, both at 640×480. The terminal reports the frame count, elapsed time, measured frame rate and file sizes.
 
-Both outputs use a 180-degree rotation by default. To check the sensor's
-original orientation, run `/usr/bin/smartvisiond --capture-test /tmp --no-rotate`.
+Both outputs use a 180-degree rotation by default. To check the sensor's original orientation, run `smartvisiond --capture-test /tmp --no-rotate`. Each successful run replaces the previous `test.jpg` and `test.avi` in that directory.
+
+## 8. Test the recording daemon
+
+Run the daemon in the foreground on the Pi:
+
+```sh
+df -h /var/lib
+smartvisiond --output-dir /var/lib/smartvision
+```
+
+The daemon creates the output directory if needed. `/var/lib/smartvision` is also the default when you run `smartvisiond` without arguments. Recordings there survive reboot. For temporary recordings, use `smartvisiond --output-dir /tmp/sv-out`. The recorder requires at least 32 MiB of available space to start an event. If space falls below that threshold, the OLED shows `DISK LOW` when trigger occurs.
+
+| Test | Action | Expected result |
+|---|---|---|
+| Arm and disarm | Start the daemon. Press ARM to arm it, press again to disarm, then arm it once more. | The initial state is `DISARMED` with a blue LED. `ARMED` lights the green LED. |
+| Manual recording | While armed, press MANUAL. | The red LED lights during recording. After `capture saved`, the daemon returns to `ARMED`. The OLED shows `Last: MANUAL` and the event count increases by one. |
+| PIR and distance trigger | Wait for `PIR: LOW`, then trigger motion and hold an object 20–30 cm from the VL53L0X. | A PIR rising edge opens a one-second window. Two valid readings below 400 mm within that window start one recording with `reason=PIR+TOF`. A continuously high PIR input produces no further automatic recording until it returns low and rises again. |
+| Stop during recording | While armed, press MANUAL. About one second after `state=RECORDING`, press **Ctrl+C** while the red LED is still on. | If at least one frame has been recorded, the terminal prints `capture saved` with `(interrupted)`. The daemon finalizes a shorter AVI, turns off the indicators and exits. |
+
+Immediately after the daemon exits, check its exit status and output files:
+
+```sh
+echo "$?"
+ls -lh /var/lib/smartvision
+```
+
+Expect exit status `0` after a clean shutdown. Each saved event produces `event_YYYYMMDD_HHMMSS_<seq>.jpg` and a matching `.avi`. Use the names in the current run's `capture saved` messages to identify its files in a directory that already contains recordings. Pressing **Ctrl+C** in `ARMED` or `DISARMED` verifies idle shutdown. To verify a shortened AVI, interrupt an active recording after its first frame.
+
+## 9. Download and verify the recordings
+
+Leave the SSH session with `exit`. Run the following commands **on the host**, from the repository root in the same terminal used in section 5. `scp` uses the SFTP server included in the image.
 
 ```bash
 mkdir -p captures-local
-scp -o IdentitiesOnly=yes -i "$HOME/.ssh/id_ed25519" \
-    "root@${PI_IP}:/tmp/test.jpg" "root@${PI_IP}:/tmp/test.avi" captures-local/
+DEST=$(mktemp -d captures-local/pi5-test-XXXXXX)
+scp -r "${ssh_opts[@]}" "$PI:/var/lib/smartvision" "$DEST/"
 ```
 
-Open the JPEG to check orientation and colour. Play the AVI to verify that
-it shows the movement. If `ffprobe` is available on the host, you can also
-inspect the codec, dimensions, duration and frame count.
+If you also ran the camera test in section 7, copy its files before rebooting the Pi:
 
 ```bash
-ffprobe -v error -select_streams v:0 \
-    -show_entries stream=codec_name,width,height,duration,nb_frames \
-    -of default=noprint_wrappers=1 captures-local/test.avi
+scp "${ssh_opts[@]}" "$PI:/tmp/test.jpg" "$PI:/tmp/test.avi" "$DEST/"
 ```
+
+Open JPEG to check colour and orientation. Play the matching AVI to check movement. If `ffprobe` is installed on the host, inspect the captured event files:
+
+```bash
+for avi in "$DEST"/smartvision/event_*.avi; do
+    file "${avi%.avi}.jpg"
+    ffprobe -v error -select_streams v:0 -count_frames \
+        -show_entries format=filename:stream=codec_name,width,height,duration,nb_read_frames \
+        -of compact "$avi"
+done
+```
+
+Expect a 640×480 JPEG for each event and `codec_name=mjpeg`, `width=640`, `height=480` for its AVI. Full recordings last about three seconds. For the recording interrupted after about one second, check that the duration is shorter and `nb_read_frames` is at least one.
