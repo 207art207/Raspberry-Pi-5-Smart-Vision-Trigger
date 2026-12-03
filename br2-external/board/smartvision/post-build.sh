@@ -11,6 +11,15 @@ for binary in usr/bin/gpiodetect usr/bin/gpioinfo usr/bin/gpiomon \
 	fi
 done
 
+for file in usr/lib/systemd/system/smartvisiond.service \
+		usr/lib/udev/rules.d/99-smartvision.rules \
+		usr/lib/systemd/system-preset/50-smartvisiond.preset; do
+	if [ ! -f "$target/$file" ]; then
+		echo "Missing from the target root filesystem: /$file" >&2
+		exit 1
+	fi
+done
+
 sshd_unit=/usr/lib/systemd/system/sshd.service
 test -f "$target$sshd_unit"
 wants="$target/etc/systemd/system/multi-user.target.wants"
