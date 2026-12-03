@@ -512,9 +512,12 @@ static const unsigned char gamma_lut[256] = {
 	254, 254, 255, 255,
 };
 
+enum { BLACK_LEVEL_RAW8 = 16 };
+
 static unsigned char white_balance(unsigned int sample, unsigned int gain_q8)
 {
-	unsigned int value = (sample * gain_q8 + 128) >> 8;
+	unsigned int signal = sample > BLACK_LEVEL_RAW8 ? sample - BLACK_LEVEL_RAW8 : 0;
+	unsigned int value = (signal * gain_q8 + 128) >> 8;
 
 	return gamma_lut[value > 255 ? 255 : value];
 }
@@ -548,9 +551,10 @@ static void debayer(const unsigned char *raw, size_t stride, unsigned char *rgb,
 				r = (y & 1) ? diag : row[x];
 				b = (y & 1) ? row[x] : diag;
 			}
-			p[0] = white_balance(r, 320); /* R x 1.25 */
-			p[1] = gamma_lut[g];
-			p[2] = white_balance(b, 352); /* B x 1.375 */
+			/* Q8 gains include the 255/239 scale after black-level subtraction */
+			p[0] = white_balance(r, 341);
+			p[1] = white_balance(g, 273);
+			p[2] = white_balance(b, 376);
 		}
 	}
 }
