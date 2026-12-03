@@ -1,0 +1,5 @@
+SUBSYSTEM=="gpio", KERNEL=="gpiochip*", GROUP="smartvision", MODE="0660"
+SUBSYSTEM=="spidev", KERNEL=="spidev0.0", GROUP="smartvision", MODE="0660"
+SUBSYSTEM=="media", KERNEL=="media[0-9]*", GROUP="smartvision", MODE="0660"
+SUBSYSTEM=="video4linux", KERNEL=="video[0-9]*", GROUP="smartvision", MODE="0660"
+SUBSYSTEM=="video4linux", KERNEL=="v4l-subdev[0-9]*", GROUP="smartvision", MODE="0660"
