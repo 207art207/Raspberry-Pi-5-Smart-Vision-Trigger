@@ -1,6 +1,6 @@
 # Building the Smart Vision Trigger image with Buildroot
 
-This guide builds microSD or USB boot image for the Raspberry Pi 5 (1 GB, BCM2712 + RP1) on an EndeavourOS x86_64 host. The image includes the project's Wi-Fi configuration, OpenSSH and `/usr/bin/smartvisiond`. After boot, connect over SSH to test the peripherals and camera, then run the daemon to record JPEG images and Motion JPEG clips from manual or motion-triggered events.
+This guide builds microSD or USB boot image for the Raspberry Pi 5 (1 GB, BCM2712 + RP1) on an EndeavourOS x86_64 host. The image includes Wi-Fi, OpenSSH and the `smartvisiond` system service. At boot, systemd starts the daemon as the dedicated `smartvision` user in the `DISARMED` state. Manual and motion-triggered events are saved as JPEG images and Motion JPEG AVI clips in `/var/lib/smartvision`. Connect over SSH as `root` to inspect the service, read its journal and run the hardware tests. On the host, use `manage_recordings.sh` to download and verify completed recordings or clear them from the Pi while the service is running.
 
 | Component | Configuration |
 |---|---|
@@ -76,7 +76,7 @@ For the first build, run:
 ./buildroot_wifi_ssh_start.sh
 ```
 
-If you have changed the `smartvisiond` sources since the previous build, use the following command instead. `smartvisiond-dirclean` removes the cached build directory for this package so Buildroot copies and compiles the current sources.
+If you already have configured build and have changed the `smartvisiond` sources or packaging files, rebuild the package before generating the image. This also applies to changes to `smartvisiond.mk`, the systemd unit, the preset and the udev rules. `smartvisiond-dirclean` removes the cached build directory for this package so Buildroot repeats its build and installation steps.
 
 ```bash
 make -C "$OUT" smartvisiond-dirclean && ./buildroot_wifi_ssh_start.sh
@@ -98,7 +98,9 @@ After verifying the disk ID and reading back `cmdline.txt`, the script prints `U
 
 ### Build configuration
 
-The standard build checks the local SSH and Wi-Fi inputs, verifies the Buildroot `2026.08.2` tag and applies `smartvision_rpi5_defconfig`. It checks that `BR2_PACKAGE_SMARTVISIOND=y` is enabled. The post-build hook checks that `/usr/bin/smartvisiond` is executable before packaging the root filesystem.
+The standard build checks the local SSH and Wi-Fi inputs, verifies the Buildroot `2026.08.2` tag, applies `smartvision_rpi5_defconfig` and checks that `BR2_PACKAGE_SMARTVISIOND=y` is enabled. Before packaging, `post-build.sh` checks that `/usr/bin/smartvisiond` is executable and that `smartvisiond.service`, `50-smartvisiond.preset` and `99-smartvision.rules` are installed.
+
+Buildroot creates the `smartvision` system account and applies the systemd presets while assembling the root filesystem. Check the finished `rootfs.ext4` or the running Pi for the account and the `multi-user.target.wants/smartvisiond.service` link. The intermediate `$OUT/target` directory shows the installed package files before these final steps.
 
 Both scripts accept `SMARTVISION_WPA_CONF`. For example, to build USB image with a different Wi-Fi configuration:
 
@@ -198,83 +200,167 @@ journalctl -b -u wpa_supplicant@wlan0.service -u systemd-networkd.service
 
 The `wpa_supplicant` entries show whether `wlan0` associated with the access point. The `systemd-networkd` entries show whether the interface obtained a DHCP lease.
 
-## 7. Test the peripherals and camera
+## 7. Verify the system service and record events
 
-Run these tests on the Pi using the `smartvisiond` binary installed in the image.
+### Check autostart and permissions
 
-### Sensors, buttons, LEDs and OLED
+Run these commands on the Pi immediately after boot, before starting or restarting the service manually.
 
 ```sh
+systemctl is-enabled smartvisiond.service
+systemctl is-active smartvisiond.service
+systemctl --no-pager -l status smartvisiond.service
+systemctl --no-pager show -p NRestarts smartvisiond.service
+journalctl -b -u smartvisiond.service --no-pager
+```
+
+Expect `enabled`, `active` and an initial `state=DISARMED` entry in the journal. The blue LED should be on. `NRestarts=0` means the service started without an automatic retry on this boot.
+
+Check the account, the running process and the device permissions.
+
+```sh
+id smartvision
+
+pid=$(systemctl show -p MainPID --value smartvisiond.service)
+if [ "$pid" -gt 0 ]; then
+    awk '/^(Uid|Gid):/' "/proc/$pid/status"
+fi
+
+ls -ld /var/lib/smartvision
+ls -l /dev/gpiochip* /dev/spidev0.0 /dev/media[0-9]* \
+      /dev/video[0-9]* /dev/v4l-subdev[0-9]*
+df -h /var/lib/smartvision
+```
+
+The process UID and GID should match the values printed by `id smartvision`. Buildroot assigns these numbers when it creates the image. The GPIO, SPI and camera device nodes should be owned by `root:smartvision` with mode `0660`. The daemon reads VL53L0X measurements through IIO sysfs attributes.
+
+While the service is running, `/var/lib/smartvision` should be owned by `smartvision:smartvision` with mode `0750`. Recordings in this directory survive reboot. The recorder requires at least 32 MiB of available space to start an event. If space falls below that threshold, a trigger displays `DISK LOW` on the OLED.
+
+### Test the triggers and stop during recording
+
+Open two SSH sessions to the Pi. Follow the journal in the first session.
+
+```sh
+journalctl -b -fu smartvisiond.service
+```
+
+| Test | Action | Expected result |
+|---|---|---|
+| Arm and disarm | Press ARM, press it again to disarm, then arm once more. | The journal shows `ARMED`, `DISARMED`, then `ARMED`. The LED changes between green and blue. |
+| Manual recording | While armed, press MANUAL and let the recording finish. | The LED turns red. The journal shows `reason=MANUAL`, then `capture saved` and `state=ARMED`. The OLED shows `Last: MANUAL`. |
+| PIR and distance trigger | Wait for `PIR: LOW`, trigger motion and hold an object 20–30 cm from the VL53L0X. | A PIR rising edge opens a one-second window. Two valid distance readings below 400 mm start one recording with `reason=PIR+TOF`. The next automatic recording requires the PIR input to return low and rise again. |
+| Stop during recording | Press MANUAL again. About one second after the red LED turns on, run `systemctl stop smartvisiond.service` in the second session. | The journal shows `shutdown: signal=15`. If at least one frame was recorded, `capture saved` includes `(interrupted)` and the daemon finalizes a shorter AVI. |
+
+`Ctrl+C` in the session running `journalctl -f` closes the log viewer. Use `systemctl stop` for the service shutdown test.
+
+After stopping the service, run these commands on the Pi.
+
+```sh
+systemctl --no-pager show -p ActiveState -p Result -p ExecMainStatus smartvisiond.service
+ls -lh /var/lib/smartvision/
+```
+
+Expect `ActiveState=inactive`, `Result=success` and `ExecMainStatus=0`. Each saved event produces a matching `event_YYYYMMDD_HHMMSS_<seq>.jpg` and `.avi`, both owned by `smartvision:smartvision` with mode `0600`. Match the filename to the `capture saved` entry when checking a directory that already contains recordings.
+
+If you are continuing with the standalone tests below, leave the service stopped. Otherwise, restore normal operation.
+
+```sh
+systemctl start smartvisiond.service
+systemctl is-active smartvisiond.service
+```
+
+## 8. Run the standalone peripheral and camera tests
+
+These optional tests run in the SSH shell on the Pi. Stop the service first so the test process has exclusive access to the hardware.
+
+```sh
+systemctl stop smartvisiond.service
 smartvisiond --selftest
 ```
 
-The self-test runs for 15 seconds. The blue (`DISARMED`), green (`ARMED`) and red (`RECORDING`) LEDs light up in sequence for five seconds each. These transitions are timed by the self-test.
+The self-test runs for 15 seconds. The blue, green and red LEDs light up for five seconds each. Check that all four sides of the OLED border are visible. Move an object toward and away from the VL53L0X, press each button and move in front of the PIR sensor. At the end, the terminal reports valid and out-of-range distance readings, read errors and GPIO activations.
 
-Check that all four sides of the OLED border are visible. Move an object toward and away from the VL53L0X, press each button and move in front of the PIR sensor. The displayed distance and input states should respond. At the end, the terminal reports valid and out-of-range distance readings, read errors and GPIO activations.
-
-### IMX219 still image and video
+With the service still stopped, test the IMX219.
 
 ```sh
 smartvisiond --capture-test /tmp
 ls -lh /tmp/test.jpg /tmp/test.avi
 ```
 
-Move an object across the camera's field of view during capture. A successful run saves the first recorded frame as `/tmp/test.jpg` and an approximately three-second Motion JPEG clip as `/tmp/test.avi`, both at 640×480. The terminal reports the frame count, elapsed time, measured frame rate and file sizes.
+Move an object across the camera's field of view during capture. Successful run saves the first frame as `/tmp/test.jpg` and an approximately three-second Motion JPEG clip as `/tmp/test.avi`, both at 640×480. Both outputs use a 180-degree rotation by default. To test the sensor's original orientation, run `smartvisiond --capture-test /tmp --no-rotate`. Each successful run replaces the previous `test.jpg` and `test.avi` in that directory.
 
-Both outputs use a 180-degree rotation by default. To check the sensor's original orientation, run `smartvisiond --capture-test /tmp --no-rotate`. Each successful run replaces the previous `test.jpg` and `test.avi` in that directory.
-
-## 8. Test the recording daemon
-
-Run the daemon in the foreground on the Pi:
+Restart the service after testing. It starts in `DISARMED`.
 
 ```sh
-df -h /var/lib
-smartvisiond --output-dir /var/lib/smartvision
+systemctl start smartvisiond.service
+systemctl is-active smartvisiond.service
 ```
 
-The daemon creates the output directory if needed. `/var/lib/smartvision` is also the default when you run `smartvisiond` without arguments. Recordings there survive reboot. For temporary recordings, use `smartvisiond --output-dir /tmp/sv-out`. The recorder requires at least 32 MiB of available space to start an event. If space falls below that threshold, the OLED shows `DISK LOW` when trigger occurs.
+## 9. Manage and verify recordings from the host
 
-| Test | Action | Expected result |
-|---|---|---|
-| Arm and disarm | Start the daemon. Press ARM to arm it, press again to disarm, then arm it once more. | The initial state is `DISARMED` with a blue LED. `ARMED` lights the green LED. |
-| Manual recording | While armed, press MANUAL. | The red LED lights during recording. After `capture saved`, the daemon returns to `ARMED`. The OLED shows `Last: MANUAL` and the event count increases by one. |
-| PIR and distance trigger | Wait for `PIR: LOW`, then trigger motion and hold an object 20–30 cm from the VL53L0X. | A PIR rising edge opens a one-second window. Two valid readings below 400 mm within that window start one recording with `reason=PIR+TOF`. A continuously high PIR input produces no further automatic recording until it returns low and rises again. |
-| Stop during recording | While armed, press MANUAL. About one second after `state=RECORDING`, press **Ctrl+C** while the red LED is still on. | If at least one frame has been recorded, the terminal prints `capture saved` with `(interrupted)`. The daemon finalizes a shorter AVI, turns off the indicators and exits. |
+Run `manage_recordings.sh` on the **host** from the repository root. It connects to the Pi as `root` over SSH and downloads recordings through SFTP. You can leave `smartvisiond.service` running. The script skips events that still have a `.pending` reservation and works from the list of files collected for this run.
 
-Immediately after the daemon exits, check its exit status and output files:
-
-```sh
-echo "$?"
-ls -lh /var/lib/smartvision
+```bash
+./manage_recordings.sh
 ```
 
-Expect exit status `0` after a clean shutdown. Each saved event produces `event_YYYYMMDD_HHMMSS_<seq>.jpg` and a matching `.avi`. Use the names in the current run's `capture saved` messages to identify its files in a directory that already contains recordings. Pressing **Ctrl+C** in `ARMED` or `DISARMED` verifies idle shutdown. To verify a shortened AVI, interrupt an active recording after its first frame.
+Choose an action, then enter the Pi's IPv4 address or hostname. You can also pass the address as an argument. If you are using the host terminal from section 5, this command reuses its address and private key:
 
-## 9. Download and verify the recordings
+```bash
+PI_KEY="$PI_KEY" ./manage_recordings.sh "$PI_IP"
+```
 
-Leave the SSH session with `exit`. Run the following commands **on the host**, from the repository root in the same terminal used in section 5. `scp` uses the SFTP server included in the image.
+By default, the script reads `SMARTVISION_SSH_PUBKEY` from `configs/ssh/ssh.conf` and derives the private key path by removing `.pub`. Set `PI_KEY` when your private key uses a different path.
+
+| Menu option | What happens |
+|---|---|
+| `1) Transfer recordings to this host` | Downloads the selected `.jpg` and `.avi` files from `/var/lib/smartvision` and verifies their SHA-256 checksums. At the final prompt, press **Enter** to keep the originals on the Pi or type **`MOVE`** to remove the verified files from the Pi. |
+| `2) Delete recordings from the Raspberry Pi without copying` | Lists the selected files. Type **`DELETE`** to remove them without creating a backup, or press **Enter** to cancel. |
+
+Before deleting each file, the script checks its reservation, file type and checksum again. Recordings created after the list was collected stay on the Pi. If cleanup is interrupted, run the script again to see which files remain.
+
+### Locate and verify a transfer
+
+Each transfer uses the host's local date and time for the directory name, for example `captures-local/2026-12-04_18-42-07/`. The event files and `SHA256SUMS` are directly inside that directory. If a download or checksum check fails, the directory retains `SHA256SUMS.partial` and the script exits before offering to remove the originals.
+
+For the first test, choose option `1` and press **Enter** after verification. To check the local copy later, enter the directory path printed by the script:
+
+```bash
+printf 'Verified transfer directory: '
+IFS= read -r DEST
+(cd -- "$DEST" && sha256sum --check --strict SHA256SUMS)
+```
+
+To verify that the media also decodes correctly, run the following on the host with `file`, `ffprobe` and `ffmpeg` installed:
+
+```bash
+(
+    set -e
+    cd -- "$DEST"
+
+    while read -r _ name; do
+        case "$name" in
+            *.jpg) file "$name" ;;
+            *.avi)
+                ffprobe -v error -select_streams v:0 -count_frames \
+                    -show_entries format=filename:stream=codec_name,width,height,duration,nb_read_frames \
+                    -of compact "$name"
+                ;;
+        esac
+        ffmpeg -nostdin -v error -xerror -i "$name" -map 0:v:0 -f null -
+    done < SHA256SUMS
+)
+```
+
+Expect a 640×480 JPEG and a 640×480 MJPEG AVI for each saved event. Full recordings last about three seconds. For the event interrupted by `systemctl stop`, compare `nb_read_frames` with the corresponding `capture saved` journal entry. The shorter AVI should decode through its final frame.
+
+### Copy the standalone camera test
+
+The `--capture-test /tmp` command from section 8 writes `/tmp/test.jpg` and `/tmp/test.avi`. To keep these files, copy them before rebooting the Pi. Run this in the **host terminal from section 5**, where `PI` and `ssh_opts` are defined:
 
 ```bash
 mkdir -p captures-local
-DEST=$(mktemp -d captures-local/pi5-test-XXXXXX)
-scp -r "${ssh_opts[@]}" "$PI:/var/lib/smartvision" "$DEST/"
+TEST_DEST=$(mktemp -d captures-local/camera-test-XXXXXX)
+scp "${ssh_opts[@]}" "${PI}:/tmp/test.jpg" "${PI}:/tmp/test.avi" "$TEST_DEST/"
+printf 'Camera test files saved in %s\n' "$TEST_DEST"
 ```
-
-If you also ran the camera test in section 7, copy its files before rebooting the Pi:
-
-```bash
-scp "${ssh_opts[@]}" "$PI:/tmp/test.jpg" "$PI:/tmp/test.avi" "$DEST/"
-```
-
-Open JPEG to check colour and orientation. Play the matching AVI to check movement. If `ffprobe` is installed on the host, inspect the captured event files:
-
-```bash
-for avi in "$DEST"/smartvision/event_*.avi; do
-    file "${avi%.avi}.jpg"
-    ffprobe -v error -select_streams v:0 -count_frames \
-        -show_entries format=filename:stream=codec_name,width,height,duration,nb_read_frames \
-        -of compact "$avi"
-done
-```
-
-Expect a 640×480 JPEG for each event and `codec_name=mjpeg`, `width=640`, `height=480` for its AVI. Full recordings last about three seconds. For the recording interrupted after about one second, check that the duration is shorter and `nb_read_frames` is at least one.
