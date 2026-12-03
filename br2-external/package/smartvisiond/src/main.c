@@ -12,6 +12,7 @@
 #include "hw_gpio.h"
 #include "oled_sh1106.h"
 #include "tof_vl53l0x.h"
+#include "vision_daemon.h"
 
 enum { PHASE_MS = 5000, SELFTEST_MS = 3 * PHASE_MS, REFRESH_MS = 250 };
 static volatile sig_atomic_t stopping;
@@ -183,30 +184,69 @@ static int capture_test(const char *dir, bool rotate)
 	return EXIT_SUCCESS;
 }
 
+enum run_mode { MODE_DAEMON, MODE_SELFTEST, MODE_CAPTURE };
+
+struct options {
+	enum run_mode mode;
+	const char *dir;
+	bool rotate;
+};
+
+static bool parse_options(int argc, char **argv, struct options *opts)
+{
+	*opts = (struct options){ .mode = MODE_DAEMON, .rotate = true };
+	if (argc == 2 && strcmp(argv[1], "--selftest") == 0) {
+		opts->mode = MODE_SELFTEST;
+		return true;
+	}
+	if (argc >= 2 && strcmp(argv[1], "--capture-test") == 0) {
+		if (argc < 3 || argc > 4 || (argc == 4 && strcmp(argv[3], "--no-rotate") != 0))
+			return false;
+		opts->mode = MODE_CAPTURE;
+		opts->dir = argv[2];
+		opts->rotate = argc == 3;
+		return true;
+	}
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--no-rotate") == 0 && opts->rotate) {
+			opts->rotate = false;
+		} else if (strcmp(argv[i], "--output-dir") == 0 && !opts->dir && i + 1 < argc &&
+			   argv[i + 1][0] && argv[i + 1][0] != '-') {
+			opts->dir = argv[++i];
+		} else {
+			return false;
+		}
+	}
+	if (!opts->dir)
+		opts->dir = "/var/lib/smartvision";
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	struct hw_gpio hw = { 0 };
 	struct oled oled = { .fd = -1 };
 	struct tof_sensor tof = { .dir_fd = -1 };
-	bool capture = argc >= 3 && strcmp(argv[1], "--capture-test") == 0 &&
-		       (argc == 3 || (argc == 4 && strcmp(argv[3], "--no-rotate") == 0));
+	struct options opts;
 	int ret;
 
-	if (!capture && (argc != 2 || strcmp(argv[1], "--selftest") != 0)) {
+	if (!parse_options(argc, argv, &opts)) {
 		bool help = argc == 2 && strcmp(argv[1], "--help") == 0;
 
 		fprintf(help ? stdout : stderr,
-			"Usage: %s --selftest\n       %s --capture-test DIR [--no-rotate]\n",
-			argv[0], argv[0]);
+			"Usage: %s [--output-dir DIR] [--no-rotate]\n"
+			"       %s --selftest\n       %s --capture-test DIR [--no-rotate]\n",
+			argv[0], argv[0], argv[0]);
 		return help ? EXIT_SUCCESS : 2;
 	}
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	setvbuf(stderr, NULL, _IOLBF, 0);
 	if (install_handlers() < 0) {
 		perror("sigaction");
 		return EXIT_FAILURE;
 	}
-	if (capture)
-		return capture_test(argv[2], argc == 3);
+	if (opts.mode == MODE_CAPTURE)
+		return capture_test(opts.dir, opts.rotate);
 	if (hw_gpio_open(&hw) < 0) {
 		ret = report_error("pinctrl-rp1 GPIO setup");
 		goto out;
@@ -219,7 +259,10 @@ int main(int argc, char **argv)
 		ret = report_error("SH1106 /dev/spidev0.0 setup");
 		goto out;
 	}
-	ret = selftest(&hw, &oled, &tof);
+	if (opts.mode == MODE_SELFTEST)
+		ret = selftest(&hw, &oled, &tof);
+	else
+		ret = vision_daemon_run(&hw, &oled, &tof, opts.dir, opts.rotate, &stopping);
 out:
 	if (oled_close(&oled) < 0) {
 		perror("SH1106 display off");
