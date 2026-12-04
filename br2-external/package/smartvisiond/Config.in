@@ -5,4 +5,4 @@ config BR2_PACKAGE_SMARTVISIOND
 	select BR2_PACKAGE_LIBGPIOD2
 	select BR2_PACKAGE_JPEG
 	help
-	  Smart Vision Trigger self-test for Raspberry Pi 5
+	  Event-driven camera trigger daemon for Raspberry Pi 5.
