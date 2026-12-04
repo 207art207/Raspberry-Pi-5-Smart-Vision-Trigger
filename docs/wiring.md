@@ -48,7 +48,7 @@
 
 | Device | Interface / Bus | Linux Driver / Device Node |
 | --- | --- | --- |
-| IMX219 (8MP CSI) | CSI-2 (`CAM/DISP 1`) | `imx219` + `rp1-cfe` (`/dev/media*`, `/dev/video0`) |
+| IMX219 (8MP CSI) | CSI-2 (`CAM/DISP 1`) | `imx219` + `rp1-cfe` (`/dev/media*`, `/dev/video*` via `rp1-cfe-csi2_ch0`) |
 | VL53L0X-V2 | I2C1 (`0x29`, GPIO2/3) | `vl53l0x-i2c` (`/sys/bus/iio/devices/iio:device*`) |
 | OLED SH1106 1.3" | SPI0 CE0 (GPIO8/10/11) + GPIO24/25 | `spidev` (`/dev/spidev0.0`) + `libgpiod` v2 (`pinctrl-rp1`) |
 | HC-SR505 (PIR) | GPIO17 | `libgpiod` v2 (`pinctrl-rp1`) |
